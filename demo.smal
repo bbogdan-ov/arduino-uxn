@@ -1,0 +1,358 @@
+// ------------------------------
+// Vectors
+// ------------------------------
+
+fun on-reset ( -> ) {
+	// keypad-init
+
+	lcd-init
+	27 lcd-contrast
+	0 0 lcd-set-cursor
+	'h' lcd-write
+	'e' lcd-write
+	'y' lcd-write
+
+	0 1 lcd-set-cursor
+	'1' lcd-write
+	'2' lcd-write
+	'3' lcd-write
+
+	// &on-loop Loop.vector output
+}
+
+fun on-loop ( -> ) {
+	keypad-scan
+
+	keypad-pressed if {
+		{ keypad-key '0' add } 0* -> press-msg[]
+		&press-msg Loop.println output
+	}
+}
+
+data press-msg {
+	"X just pressed\0"
+}
+
+// ------------------------------
+// LCD 16x2
+// I have a LCD from Amperka, as i undertood it has it's own drivers so this
+// code may not be compatible with other LCD's.
+// ------------------------------
+
+const byte LCD_COLS          { 3 }
+const byte LCD_ROWS          { 3 }
+const byte LCD_I2C_ADDR      { 0x3E }
+const byte LCD_BACKLIGHT_PIN { 7 }
+const byte LCD_DISPLAY_FUNC  { LCD_8BITMODE LCD_2LINE or LCD_5x8DOTS or }
+
+// Commands.
+const byte LCD_CLEARDISPLAY   { 0x01 }
+const byte LCD_RETURNHOME     { 0x02 }
+const byte LCD_ENTRYMODESET   { 0x04 }
+const byte LCD_DISPLAYCONTROL { 0x08 }
+const byte LCD_CURSORSHIFT    { 0x10 }
+const byte LCD_FUNCTIONSET    { 0x20 }
+const byte LCD_SETCGRAMADDR   { 0x40 }
+const byte LCD_SETDDRAMADDR   { 0x80 }
+
+// LCD_ENTRYMODESET flags.
+const byte LCD_ENTRYRIGHT          { 0x00 }
+const byte LCD_ENTRYLEFT           { 0x02 }
+const byte LCD_ENTRYSHIFTINCREMENT { 0x01 }
+const byte LCD_ENTRYSHIFTDECREMENT { 0x00 }
+
+// LCD_FUNCTIONSET flags.
+const byte LCD_8BITMODE       { 0x10 }
+const byte LCD_2LINE          { 0x08 }
+const byte LCD_5x8DOTS        { 0x00 }
+const byte LCD_NM_INSTRUCTION { 0x00 }
+const byte LCD_EX_INSTRUCTION { 0x01 }
+
+// LCD_DISPLAYCONTROL flags.
+const byte LCD_DISPLAYON  { 0x04 }
+const byte LCD_DISPLAYOFF { 0x00 }
+const byte LCD_CURSORON   { 0x02 }
+const byte LCD_CURSOROFF  { 0x00 }
+const byte LCD_BLINKON    { 0x01 }
+const byte LCD_BLINKOFF   { 0x00 }
+
+// Flags Power / ICON control / Contrast set(high byte)
+const byte LCD_ICON_ON   { 0x08 }
+const byte LCD_ICON_OFF  { 0x00 }
+const byte LCD_BOOST_ON  { 0x04 }
+const byte LCD_BOOST_OFF { 0x00 }
+
+// Flags Follower control
+const byte LCD_FOLLOWER_ON  { 0x08 }
+const byte LCD_FOLLOWER_OFF { 0x00 }
+
+const byte LCD_EX_SETBIASOSC       { 0x10 }
+const byte LCD_EX_SETICONRAMADDR   { 0x40 }
+const byte LCD_EX_POWICONCONTRASTH { 0x50 }
+const byte LCD_EX_FOLLOWERCONTROL  { 0x60 }
+const byte LCD_EX_CONTRASTSETL     { 0x70 }
+
+// Flags for Bias selection
+const byte LCD_BIAS_1_4 { 0x08 }
+const byte LCD_BIAS_1_5 { 0x00 }
+
+// Frame frequencies.
+const byte F_122HZ { 0x00 }
+const byte F_131HZ { 0x01 }
+const byte F_144HZ { 0x02 }
+const byte F_161HZ { 0x03 }
+const byte F_183HZ { 0x04 }
+const byte F_221HZ { 0x05 }
+const byte F_274HZ { 0x06 }
+const byte F_347HZ { 0x07 }
+
+// Generator amplified ratios.
+const byte V0_1_00V { 0x00 }
+const byte V0_1_25V { 0x01 }
+const byte V0_1_50V { 0x02 }
+const byte V0_1_80V { 0x03 }
+const byte V0_2_00V { 0x04 }
+const byte V0_2_50V { 0x05 }
+const byte V0_3_00V { 0x06 }
+const byte V0_3_75V { 0x07 }
+
+fun lcd-init ( -- ) {
+	OUTPUT LCD_BACKLIGHT_PIN pin-mode
+	50 lcd-brightness
+
+	_ Wire.init output
+	40* delay
+
+	lcd-set-normal-func // TODO: this line is probably useless.
+	lcd-set-ext-func
+	{ LCD_EX_SETBIASOSC      LCD_BIAS_1_5    or F_183HZ  or } lcd-cmd
+	{ LCD_EX_FOLLOWERCONTROL LCD_FOLLOWER_ON or V0_2_00V or } lcd-cmd
+	200* delay
+	lcd-set-normal-func
+
+	LCD_DISPLAYON LCD_CURSOROFF or LCD_BLINKOFF or : (display-ctrl)
+	{ (display-ctrl) LCD_DISPLAYCONTROL or } lcd-cmd
+
+	lcd-clear
+
+	LCD_ENTRYLEFT LCD_ENTRYSHIFTDECREMENT or : (display-mode)
+	{ (display-mode) LCD_ENTRYMODESET or } lcd-cmd
+}
+
+fun lcd-write ( byte:b -- ) {
+	(b) 0x40 lcd-send
+}
+
+data lcd-row-offsets {
+	0x00 0x40 0x14 0x54
+}
+fun lcd-set-cursor ( byte:col byte:row -- ) {
+	// TODO: clamp row to 2.
+	(row) 0 swap as (short:idx)
+	{ (idx) lcd-row-offsets[] } (col _) add
+	LCD_SETDDRAMADDR or
+	lcd-cmd
+}
+
+fun lcd-clear ( -- ) {
+	LCD_CLEARDISPLAY lcd-cmd
+	2* delay
+}
+
+fun lcd-brightness ( byte:b -- ) {
+	LCD_BACKLIGHT_PIN Analog.pin   output
+	(b)               Analog.write output
+}
+fun lcd-contrast ( byte:c -- ) {
+	lcd-set-ext-func
+	(c) dup
+	{ (c) 0x0f and LCD_EX_CONTRASTSETL or } lcd-cmd
+	{ (c) 0x04 shift 0x03 and LCD_EX_POWICONCONTRASTH or LCD_ICON_ON or LCD_BOOST_ON or } lcd-cmd
+	lcd-set-normal-func
+}
+
+fun lcd-set-normal-func ( -- ) {
+	LCD_FUNCTIONSET LCD_DISPLAY_FUNC or LCD_NM_INSTRUCTION or
+	lcd-cmd
+}
+fun lcd-set-ext-func ( -- ) {
+	LCD_FUNCTIONSET LCD_DISPLAY_FUNC or LCD_EX_INSTRUCTION or
+	lcd-cmd
+}
+
+fun lcd-cmd ( byte:value -- ) {
+	(value) 0x00 lcd-send
+}
+
+fun lcd-send ( byte:value byte:mode -- ) {
+	LCD_I2C_ADDR Wire.begin output
+	(mode)       Wire.write output
+	(value)      Wire.write output
+	_            Wire.end   output
+	27* Loop.delaymicro output
+}
+
+// ------------------------------
+// Keypad 3x4
+// ------------------------------
+
+// Row and column pins.
+//
+// +---+---+---+
+// | 1 | 2 | 3 |
+// +---+---+---+
+// | 4 | 5 | 6 |
+// +---+---+---+
+// | 7 | 8 | 9 |
+// +---+---+---+
+// | * | 0 | # |
+// +---+---+---+
+//   |||| |||
+//   |||| |||
+//  R1-R4 C1-C3
+//
+const byte R1 { 22 }
+const byte R2 { 23 }
+const byte R3 { 24 }
+const byte R4 { 25 }
+const byte C1 { 26 }
+const byte C2 { 27 }
+const byte C3 { 28 }
+
+const short KEYPAD_DEBOUNCE { 10* }
+const short KEYPAD_HOLD_TIME { 20* }
+
+var byte keypad-key
+var byte keypad-pressed
+var short keypad-last-scan
+var short keypad-last-press
+
+fun keypad-init ( -- ) {
+	INPUT_PULLUP R1 pin-mode
+	INPUT_PULLUP R2 pin-mode
+	INPUT_PULLUP R3 pin-mode
+	INPUT_PULLUP R4 pin-mode
+}
+
+fun keypad-scan ( -- ) {
+	0 -> keypad-pressed
+	0 -> keypad-key
+
+	Loop.millis input2 : (ms)
+	dup (ms) keypad-last-scan sub : (elapsed)
+	(elapsed) KEYPAD_DEBOUNCE lth if {
+		(ms) pop return
+	}
+
+	(ms) -> keypad-last-scan
+
+	// Iterate [C1, C3]
+	C1 : (col) while dup C3 gth 0 eq {
+		// Begin column pulse output.
+		OUTPUT over (_ col) pin-mode
+		LOW    over (_ col) write
+
+		// Iterate [R1, R4]
+		R1 : (row) while dup R4 gth 0 eq {
+			(row) dup read 0 eq : (pressed)
+
+			(pressed) if {
+				// Calculate indices of the current row and column.
+				(row) dup R1 sub : (row-idx)
+				rot (row row-idx col)
+				(col) dup C1 sub : (col-idx)
+				rot (row col col-idx row-idx)
+
+				// Calculate an index of the pressed key.
+				(row-idx) 3 mul (col-idx _) add : (key)
+
+				// Set key press state.
+				keypad-last-press 0* eq if {
+					// No keys are currently down...
+					1 -> keypad-pressed
+				}
+				(key) 1 add        -> keypad-key
+				Loop.millis input2 -> keypad-last-press
+
+				swap (col row)
+			}
+
+			(row) inc
+		} pop
+
+		// End column pulse output.
+		HIGH  over (_ col) write
+		INPUT over (_ col) pin-mode
+
+		(col) inc
+	} pop
+
+	// Check time elapsed since the last key press only if no keys are down.
+	keypad-key 0 eq if {
+		Loop.millis input2 : (ms)
+		(ms) keypad-last-press sub : (elapsed)
+
+		// If the elapsed time since the last key press exceeds the threshold
+		// we assume that this key was released.
+		(elapsed) KEYPAD_HOLD_TIME gth if {
+			// Setting `keypad-last-press` to 0 allows a next key press to be registered.
+			// In other words "the last pressed key was released".
+			0* -> keypad-last-press
+		}
+	}
+}
+
+// ------------------------------
+// Arduino
+// ------------------------------
+
+alias enum byte Loop {
+	vector     { 0x00 }
+	print      { 0x02 }
+	println    { 0x04 }
+	delay      { 0x06 }
+	delaymicro { 0x08 }
+	millis     { 0x0a }
+}
+alias enum byte Digital {
+	led   { 0x10 }
+	pin   { 0x11 }
+	mode  { 0x12 }
+	read  { 0x13 }
+	write { 0x14 }
+}
+alias enum byte Analog {
+	pin   { 0x20 }
+	read  { 0x21 }
+	write { 0x22 }
+}
+alias enum byte Wire {
+	init  { 0x30 }
+	write { 0x31 }
+	begin { 0x32 }
+	end   { 0x33 }
+}
+
+const byte _ { 0 } // Just a dummy value.
+
+const byte INPUT        { 0 }
+const byte OUTPUT       { 1 }
+const byte INPUT_PULLUP { 2 }
+const byte LOW          { 0 }
+const byte HIGH         { 1 }
+
+fun pin-mode ( byte:mode byte:pin -- ) {
+	(pin) Digital.pin output
+	(mode) Digital.mode output
+}
+fun read ( byte:pin -- byte:value ) {
+	(pin) Digital.pin output
+	Digital.read input : (value)
+}
+fun write ( byte:value byte:pin -- ) {
+	(pin) Digital.pin output
+	(value) Digital.write output
+}
+fun delay ( short:ms -- ) {
+	(ms) Loop.delay output
+}
