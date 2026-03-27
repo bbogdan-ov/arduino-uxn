@@ -1,0 +1,157 @@
+alias enum byte Loop {
+	vector  { 0x00 }
+	print   { 0x02 }
+	println { 0x04 }
+	delay   { 0x06 }
+	millis  { 0x08 }
+}
+alias enum byte Digital {
+	led   { 0x10 }
+	pin   { 0x11 }
+	mode  { 0x12 }
+	read  { 0x13 }
+	write { 0x14 }
+}
+
+const byte INPUT        { 0 }
+const byte OUTPUT       { 1 }
+const byte INPUT_PULLUP { 2 }
+const byte LOW          { 0 }
+const byte HIGH         { 1 }
+
+// Row and column pins.
+//
+// +---+---+---+
+// | 1 | 2 | 3 |
+// +---+---+---+
+// | 4 | 5 | 6 |
+// +---+---+---+
+// | 7 | 8 | 9 |
+// +---+---+---+
+// | * | 0 | # |
+// +---+---+---+
+//   |||| |||
+//   |||| |||
+//  R1-R4 C1-C3
+//
+const byte R1 { 22 }
+const byte R2 { 23 }
+const byte R3 { 24 }
+const byte R4 { 25 }
+const byte C1 { 26 }
+const byte C2 { 27 }
+const byte C3 { 28 }
+
+const short KEYPAD_DEBOUNCE { 10* }
+const short KEYPAD_HOLD_TIME { 20* }
+
+var byte keypad-key
+var byte keypad-pressed
+var short keypad-last-scan
+var short keypad-last-press
+
+fun on-reset ( -> ) {
+	keypad-init
+	&on-loop Loop.vector output
+}
+
+fun on-loop ( -> ) {
+	keypad-scan
+
+	keypad-pressed if {
+		{ keypad-key '0' add } 0* -> press-msg[]
+		&press-msg Loop.println output
+	}
+}
+
+fun keypad-init ( -- ) {
+	INPUT_PULLUP R1 pin-mode
+	INPUT_PULLUP R2 pin-mode
+	INPUT_PULLUP R3 pin-mode
+	INPUT_PULLUP R4 pin-mode
+}
+
+fun keypad-scan ( -- ) {
+	0 -> keypad-pressed
+	0 -> keypad-key
+
+	Loop.millis input2 : (ms)
+	dup (ms) keypad-last-scan sub : (elapsed)
+	(elapsed) KEYPAD_DEBOUNCE lth if {
+		(ms) pop return
+	}
+
+	(ms) -> keypad-last-scan
+
+	// Iterate [C1, C3]
+	C1 : (col) while dup C3 gth 0 eq {
+		// Begin column pulse output.
+		OUTPUT over (_ col) pin-mode
+		LOW    over (_ col) write
+
+		// Iterate [R1, R4]
+		R1 : (row) while dup R4 gth 0 eq {
+			(row) dup read 0 eq : (pressed)
+
+			(pressed) if {
+				// Calculate indices of the current row and column.
+				(row) dup R1 sub : (row-idx)
+				rot (row row-idx col)
+				(col) dup C1 sub : (col-idx)
+				rot (row col col-idx row-idx)
+
+				// Calculate an index of the pressed key.
+				(row-idx) 3 mul (col-idx _) add : (key)
+
+				// Set key press state.
+				keypad-last-press 0* eq if {
+					// No keys are currently down...
+					1 -> keypad-pressed
+				}
+				(key) 1 add        -> keypad-key
+				Loop.millis input2 -> keypad-last-press
+
+				swap (col row)
+			}
+
+			(row) inc
+		} pop
+
+		// End column pulse output.
+		HIGH  over (_ col) write
+		INPUT over (_ col) pin-mode
+
+		(col) inc
+	} pop
+
+	// Check time elapsed since the last key press only if no keys are down.
+	keypad-key 0 eq if {
+		Loop.millis input2 : (ms)
+		(ms) keypad-last-press sub : (elapsed)
+
+		// If the elapsed time since the last key press exceeds the threshold
+		// we assume that this key was released.
+		(elapsed) KEYPAD_HOLD_TIME gth if {
+			// Setting `keypad-last-press` to 0 allows a next key press to be registered.
+			// In other words "the last pressed key was released".
+			0* -> keypad-last-press
+		}
+	}
+}
+
+fun pin-mode ( byte:mode byte:pin -- ) {
+	(pin) Digital.pin output
+	(mode) Digital.mode output
+}
+fun read ( byte:pin -- byte:value ) {
+	(pin) Digital.pin output
+	Digital.read input : (value)
+}
+fun write ( byte:value byte:pin -- ) {
+	(pin) Digital.pin output
+	(value) Digital.write output
+}
+
+data press-msg {
+	"X just pressed\0"
+}
