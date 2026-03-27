@@ -35,8 +35,11 @@ data press-msg {
 
 // ------------------------------
 // LCD 16x2
+//
 // I have a LCD from Amperka, as i undertood it has it's own drivers so this
 // code may not be compatible with other LCD's.
+//
+// This is a port of https://github.com/amperka/TroykaTextLCD.
 // ------------------------------
 
 const byte LCD_COLS          { 3 }
