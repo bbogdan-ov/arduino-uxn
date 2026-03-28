@@ -8,6 +8,20 @@ static_assert(sizeof(rom_rom) == RAM_SIZE);
 i16 loop_vector;
 u8 pin, analog_pin, key;
 
+void print_stack(u8 *s, u8 len) {
+	Serial.print("( ");
+	for (u8 i = 0; i < len; i ++) {
+		Serial.print(s[i], HEX);
+		Serial.print(" ");
+	}
+	Serial.println(")");
+}
+void print_stacks(void) {
+	print_stack(stack[WS], sp[WS]);
+	print_stack(stack[RS], sp[RS]);
+	Serial.print("\n");
+}
+
 u16 dei(u8 port) {
 	switch (port) {
 		// Loop
@@ -32,6 +46,7 @@ void deo(u8 port, u8 value) {
 		/* println    */ case 0x04+1: Serial.println((char*)(ram) + GET2(dev, 0x04)); break;
 		/* delay      */ case 0x06+1: delay(GET2(dev, 0x06)); break;
 		/* delaymicro */ case 0x08+1: delayMicroseconds(GET2(dev, 0x08)); break;
+		/* debug      */ case 0x0b: print_stacks(); break;
 
 		// Digital
 		/* led   */ case 0x10: digitalWrite(LED_BUILTIN, dev[0x10]); break;

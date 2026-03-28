@@ -2,35 +2,241 @@
 // Vectors
 // ------------------------------
 
+const byte CHAR_CONTINUE { 1 }
+const byte CHAR_JUMP     { 2 }
+const byte CHAR_LEFT     { 3 }
+const byte CHAR_RIGHT    { 4 }
+const byte CHAR_RESULT   { 5 }
+const byte CHAR_COPY     { 6 }
+
+const byte MAX_PROG_LEN { LCD_COLS }
+const byte MAX_TAPE_LEN { 64 }
+
+// 16 + 1 additional zero-byte
+var [17]byte program
+var byte program-len
+
+var [64]short tape
+var byte head
+var byte pc
+var byte is-running
+var byte is-jumping
+
 fun on-reset ( -> ) {
-	// keypad-init
+	0 -> program-len
 
 	lcd-init
 	27 lcd-contrast
+
+	CHAR_CONTINUE lcd-begin-char
+	0b00000 lcd-write
+	0b00100 lcd-write
+	0b01110 lcd-write
+	0b11111 lcd-write
+	0b01110 lcd-write
+	0b00100 lcd-write
+	0b00000 lcd-write
+	0b00000 lcd-write
+
+	CHAR_JUMP lcd-begin-char
+	0b00000 lcd-write
+	0b00100 lcd-write
+	0b01100 lcd-write
+	0b11111 lcd-write
+	0b11111 lcd-write
+	0b01100 lcd-write
+	0b00100 lcd-write
+	0b00000 lcd-write
+
+	CHAR_LEFT lcd-begin-char
+	0b00000 lcd-write
+	0b00010 lcd-write
+	0b00110 lcd-write
+	0b01110 lcd-write
+	0b00110 lcd-write
+	0b00010 lcd-write
+	0b00000 lcd-write
+	0b00000 lcd-write
+
+	CHAR_RIGHT lcd-begin-char
+	0b00000 lcd-write
+	0b01000 lcd-write
+	0b01100 lcd-write
+	0b01110 lcd-write
+	0b01100 lcd-write
+	0b01000 lcd-write
+	0b00000 lcd-write
+	0b00000 lcd-write
+
+	CHAR_RESULT lcd-begin-char
+	0b00000 lcd-write
+	0b00100 lcd-write
+	0b00110 lcd-write
+	0b11111 lcd-write
+	0b11111 lcd-write
+	0b00110 lcd-write
+	0b00100 lcd-write
+	0b00000 lcd-write
+
+	CHAR_COPY lcd-begin-char
+	0b00000 lcd-write
+	0b01100 lcd-write
+	0b10010 lcd-write
+	0b10010 lcd-write
+	0b10111 lcd-write
+	0b10010 lcd-write
+	0b10000 lcd-write
+	0b00000 lcd-write
+
 	0 0 lcd-set-cursor
-	'h' lcd-write
-	'e' lcd-write
-	'y' lcd-write
 
-	0 1 lcd-set-cursor
-	'1' lcd-write
-	'2' lcd-write
-	'3' lcd-write
+	keypad-init
 
-	// &on-loop Loop.vector output
+	&on-loop Loop.vector output
 }
 
 fun on-loop ( -> ) {
 	keypad-scan
 
-	keypad-pressed if {
-		{ keypad-key '0' add } 0* -> press-msg[]
-		&press-msg Loop.println output
-	}
+	keypad-pressed if { on-key }
+	is-running if { execute }
 }
 
-data press-msg {
-	"X just pressed\0"
+fun on-key ( -- ) {
+	keypad-key : (key)
+	/**/ (key) dup KEY_1 eq if { '+' push-op }
+	elif (key) dup KEY_2 eq    { '-' push-op }
+	elif (key) dup KEY_4 eq    { '*' push-op }
+	elif (key) dup KEY_5 eq    { '/' push-op }
+	elif (key) dup KEY_7 eq    { '[' push-op }
+	elif (key) dup KEY_8 eq    { ']' push-op }
+	elif (key) dup KEY_STAR eq { '<' push-op }
+	elif (key) dup KEY_0    eq { '>' push-op }
+	elif (key) dup KEY_6    eq { '^' push-op }
+
+	elif (key) dup KEY_3 eq { pop-op }
+
+	elif (key) dup KEY_HASH eq { run-or-stop }
+
+	(key) pop
+}
+
+fun push-op ( byte:op -- ) {
+	program-len MAX_PROG_LEN 1 sub gth
+	is-running or
+	if { (op) pop return }
+
+	(op) dup program-len -> program[]
+	program-len inc -> program-len
+
+	/**/ (op) dup '[' eq if { pop CHAR_CONTINUE }
+	elif (op) dup ']' eq    { pop CHAR_JUMP }
+	elif (op) dup '<' eq    { pop CHAR_LEFT }
+	elif (op) dup '>' eq    { pop CHAR_RIGHT }
+	elif (op) dup '^' eq    { pop CHAR_COPY }
+	else { (op) : (_) }
+
+	lcd-write
+}
+
+fun pop-op ( -- ) {
+	program-len 0 eq
+	is-running or
+	if { return }
+
+	program-len 1 sub dup -> program-len
+	dup 0 swap -> program[]
+	dup 0 lcd-set-cursor
+	' ' lcd-write
+	0 lcd-set-cursor
+}
+
+fun run-or-stop ( -- ) {
+	is-running if {
+		// Clear the result text.
+		0 while dup LCD_COLS lth {
+			dup (_) 1 lcd-set-cursor
+			' ' lcd-write
+			inc
+		} pop
+
+		0 -> is-running
+		program-len 0 lcd-set-cursor
+		lcd-blink
+		return
+	}
+
+	0 -> pc
+	0 -> is-jumping
+	0 -> head
+	1 -> is-running
+
+	0 0 lcd-set-cursor
+	lcd-no-blink
+
+	// Clear the tape.
+	0 while dup MAX_TAPE_LEN lth {
+		sth-k
+		0* sth-r -> tape[]
+		inc
+	} pop
+}
+
+fun execute ( -- ) {
+	pc program-len gth if { return }
+
+	is-jumping 0 eq if {
+		// Display the value of the first cell in the tape.
+		0 1 lcd-set-cursor
+		CHAR_RESULT lcd-write
+		' ' lcd-write
+		0 tape[] lcd-write-decimal
+	}
+
+	// Move cursor to the currently executing opcode.
+	pc 0 lcd-set-cursor
+
+	// Execute the current opcode.
+	pc program[] : (op)
+
+	is-jumping 0 eq if {
+		/**/ (op) dup '+' eq if { { head tape[] 1* add } head -> tape[] }
+		elif (op) dup '-' eq    { { head tape[] 1* sub } head -> tape[] }
+		elif (op) dup '*' eq    { { head tape[] 2* mul } head -> tape[] }
+		elif (op) dup '/' eq    { { head tape[] 2* div } head -> tape[] }
+		elif (op) dup '<' eq    { head 1 sub MAX_TAPE_LEN mod -> head }
+		elif (op) dup '>' eq    { head 1 add MAX_TAPE_LEN mod -> head }
+		elif (op) dup '^' eq    { { head 1 sub MAX_TAPE_LEN mod } tape[] head -> tape[] }
+		elif (op) dup ']' eq head tape[] 0* neq and {
+			// Jump back only if the current cell is non-zero.
+			1 -> is-jumping
+		}
+	}
+
+	// Move the program counter.
+	is-jumping if {
+		50* delay
+
+		// Stop jumping when encountering "continue" opcode or hitting
+		// beginning of the program.
+		(op) dup '[' eq if {
+			0 -> is-jumping
+			pc inc -> pc
+		} elif pc 0 eq {
+			0 -> is-jumping
+		} else {
+			pc 1 sub -> pc
+		}
+	} else {
+		200* delay
+		pc inc dup -> pc
+
+		(_) dup program[] '[' eq
+		if   { inc -> pc }
+		else { pop }
+	}
+
+	(op) pop
 }
 
 // ------------------------------
@@ -42,8 +248,8 @@ data press-msg {
 // This is a port of https://github.com/amperka/TroykaTextLCD.
 // ------------------------------
 
-const byte LCD_COLS          { 3 }
-const byte LCD_ROWS          { 3 }
+const byte LCD_COLS          { 16 }
+const byte LCD_ROWS          { 2 }
 const byte LCD_I2C_ADDR      { 0x3E }
 const byte LCD_BACKLIGHT_PIN { 7 }
 const byte LCD_DISPLAY_FUNC  { LCD_8BITMODE LCD_2LINE or LCD_5x8DOTS or }
@@ -133,7 +339,7 @@ fun lcd-init ( -- ) {
 	200* delay
 	lcd-set-normal-func
 
-	LCD_DISPLAYON LCD_CURSOROFF or LCD_BLINKOFF or : (display-ctrl)
+	LCD_DISPLAYON LCD_CURSORON or LCD_BLINKON or : (display-ctrl)
 	{ (display-ctrl) LCD_DISPLAYCONTROL or } lcd-cmd
 
 	lcd-clear
@@ -142,8 +348,39 @@ fun lcd-init ( -- ) {
 	{ (display-mode) LCD_ENTRYMODESET or } lcd-cmd
 }
 
+fun mod ( byte:n byte:d -- byte ) {
+	(n d) div-k mul sub
+}
+
 fun lcd-write ( byte:b -- ) {
 	(b) 0x40 lcd-send
+}
+fun lcd-write-decimal ( short:n -- ) {
+	dup (n) 0* eq if {
+		'0' lcd-write
+		' ' lcd-write
+		' ' lcd-write
+		' ' lcd-write
+		' ' lcd-write
+		pop return
+	}
+
+	dup (n) 9* gth if { ' ' lcd-write }
+	dup (n) 99* gth if { ' ' lcd-write }
+	dup (n) 999* gth if { ' ' lcd-write }
+	dup (n) 9999* gth if { ' ' lcd-write }
+
+	lcd-right-to-left
+	while dup (n) 0* neq {
+		dup (n) 10* div-k mul sub : (rem)
+		(rem) as (byte byte) nip '0' add lcd-write
+		(n) 10* div : (n)
+	} pop
+	lcd-left-to-right
+}
+
+fun lcd-begin-char ( byte:loc -- ) {
+	{ (loc) 0x7 and 0x30 shift } LCD_SETCGRAMADDR or lcd-cmd
 }
 
 data lcd-row-offsets {
@@ -155,6 +392,24 @@ fun lcd-set-cursor ( byte:col byte:row -- ) {
 	{ (idx) lcd-row-offsets[] } (col _) add
 	LCD_SETDDRAMADDR or
 	lcd-cmd
+}
+
+fun lcd-left-to-right ( -- ) {
+	LCD_ENTRYLEFT LCD_ENTRYSHIFTDECREMENT or : (display-mode)
+	{ (display-mode) LCD_ENTRYMODESET or } lcd-cmd
+}
+fun lcd-right-to-left ( -- ) {
+	LCD_ENTRYSHIFTDECREMENT : (display-mode)
+	{ (display-mode) LCD_ENTRYMODESET or } lcd-cmd
+}
+
+fun lcd-no-blink ( -- ) {
+	LCD_DISPLAYON LCD_CURSORON or LCD_BLINKOFF or : (display-ctrl)
+	{ (display-ctrl) LCD_DISPLAYCONTROL or } lcd-cmd
+}
+fun lcd-blink ( -- ) {
+	LCD_DISPLAYON LCD_CURSORON or LCD_BLINKON or : (display-ctrl)
+	{ (display-ctrl) LCD_DISPLAYCONTROL or } lcd-cmd
 }
 
 fun lcd-clear ( -- ) {
@@ -198,6 +453,19 @@ fun lcd-send ( byte:value byte:mode -- ) {
 // ------------------------------
 // Keypad 3x4
 // ------------------------------
+
+const byte KEY_1    { 1 }
+const byte KEY_2    { 2 }
+const byte KEY_3    { 3 }
+const byte KEY_4    { 4 }
+const byte KEY_5    { 5 }
+const byte KEY_6    { 6 }
+const byte KEY_7    { 7 }
+const byte KEY_8    { 8 }
+const byte KEY_9    { 9 }
+const byte KEY_STAR { 10 }
+const byte KEY_0    { 11 }
+const byte KEY_HASH { 12 }
 
 // Row and column pins.
 //
@@ -316,6 +584,7 @@ alias enum byte Loop {
 	delay      { 0x06 }
 	delaymicro { 0x08 }
 	millis     { 0x0a }
+	debug      { 0x0b }
 }
 alias enum byte Digital {
 	led   { 0x10 }

@@ -35,7 +35,7 @@ u16 pc; // Program counter.
 
 #define TOP1(n) stack[_r][sp[_r] - (u8)(n)]
 #define TOP2(n) ((u16)TOP1(n*2) << 8 | (u16)TOP1(n*2-1))
-#define TOP(n) (_2 ? TOP1(n) : TOP2(n))
+#define TOP(n) (_2 ? TOP2(n) : TOP1(n))
 #define DEC1() stack[_r][--sp[_r]]
 #define INC1() stack[_r][sp[_r]++]
 
